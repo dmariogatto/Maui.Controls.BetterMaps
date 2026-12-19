@@ -1,7 +1,6 @@
 ﻿using Android;
 using Android.Content;
 using Android.Content.PM;
-using Android.Content.Res;
 using Android.Gms.Maps;
 using Android.Gms.Maps.Model;
 using AndroidX.Core.Content;
@@ -18,35 +17,43 @@ namespace BetterMaps.Maui.Android
             if (map is null)
                 return;
 
-            if (mapTheme == MapTheme.System)
-            {
-                var uiModeFlags = context.Resources.Configuration.UiMode & UiMode.NightMask;
-                mapTheme = uiModeFlags switch
-                {
-                    UiMode.NightYes => MapTheme.Dark,
-                    UiMode.NightNo => MapTheme.Light,
-                    _ => throw new NotSupportedException($"UiMode {uiModeFlags} not supported"),
-                };
-            }
+            var styleSet = false;
 
             try
             {
-                if (ActivityExtensions.MapThemeAssetNames.TryGetValue(mapTheme, out var assetName))
+                var resolvedTheme = mapTheme;
+                if (resolvedTheme == MapTheme.System)
                 {
-                    if (!string.IsNullOrEmpty(assetName) && !MapStyles.ContainsKey(assetName))
+                    var platTheme = Application.Current?.PlatformAppTheme ?? AppTheme.Unspecified;
+                    resolvedTheme = platTheme == AppTheme.Dark ? MapTheme.Dark : MapTheme.Light;
+                }
+
+                if (ActivityExtensions.MapThemeAssetNames.TryGetValue(resolvedTheme, out var assetName) && !string.IsNullOrEmpty(assetName))
+                {
+                    if (!MapStyles.ContainsKey(assetName) && context?.Assets is not null)
                     {
-                        var assets = context.Assets;
-                        using var reader = new StreamReader(assets.Open(assetName));
+                        using var reader = new StreamReader(context.Assets.Open(assetName));
                         MapStyles.AddOrUpdate(assetName, new MapStyleOptions(reader.ReadToEnd()), (k, v) => v);
                     }
 
-                    map.SetMapStyle(MapStyles[assetName]);
+                    styleSet = map.SetMapStyle(MapStyles[assetName]);
                 }
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine(ex);
             }
+
+            if (styleSet)
+                return;
+
+            map.SetMapStyle(null);
+            map.MapColorScheme = mapTheme switch
+            {
+                MapTheme.Light => MapColorScheme.Light,
+                MapTheme.Dark => MapColorScheme.Dark,
+                _ => MapColorScheme.FollowSystem
+            };
         }
 
         internal static void UpdateType(this GoogleMap map, MapType type)

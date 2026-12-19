@@ -42,11 +42,11 @@ namespace BetterMaps.Maui.Handlers
             platformView.AddGestureRecognizer(_mapClickedGestureRecognizer = new UITapGestureRecognizer(OnMapClicked));
             platformView.AddGestureRecognizer(_mapLongClickedGestureRecognizer = new UILongPressGestureRecognizer(OnMapLongClicked)
             {
-                MinimumPressDuration = 1d,
                 ShouldRecognizeSimultaneously = new UIGesturesProbe((recognizer, otherRecognizer) =>
-                {
-                    return otherRecognizer is UIPanGestureRecognizer;
-                })
+                    recognizer.State == UIGestureRecognizerState.Possible &&
+                    otherRecognizer is UIPanGestureRecognizer),
+                CancelsTouchesInView = true,
+                DelaysTouchesBegan = true,
             });
 
             MapMapTheme(this, VirtualView);
@@ -78,6 +78,20 @@ namespace BetterMaps.Maui.Handlers
             CleanUpNativeMap();
 
             _mapView = null;
+
+            if (_mapClickedGestureRecognizer is not null)
+            {
+                platformView.RemoveGestureRecognizer(_mapClickedGestureRecognizer);
+                _mapClickedGestureRecognizer.Dispose();
+                _mapClickedGestureRecognizer = null;
+            }
+
+            if (_mapLongClickedGestureRecognizer is not null)
+            {
+                platformView.RemoveGestureRecognizer(_mapLongClickedGestureRecognizer);
+                _mapLongClickedGestureRecognizer.Dispose();
+                _mapLongClickedGestureRecognizer = null;
+            }
 
             platformView.OnLayoutSubviews -= OnLayoutSubviews;
             platformView.DisposeMap();
@@ -157,6 +171,11 @@ namespace BetterMaps.Maui.Handlers
 
         private void OnLayoutSubviews(object sender, EventArgs e)
         {
+            if (VirtualView is null)
+                return;
+            if (PlatformView is null)
+                return;
+
             // need to have frame define for this to work
             if (_init && PlatformView.Frame.Height > 1)
             {
@@ -185,36 +204,6 @@ namespace BetterMaps.Maui.Handlers
             if (pin is null)
                 return;
 
-            if (e.View.GestureRecognizers?.Length > 0)
-                foreach (var r in e.View.GestureRecognizers.ToList())
-                {
-                    e.View.RemoveGestureRecognizer(r);
-                    r.Dispose();
-                }
-
-            if (e.View.CanShowCallout)
-            {
-                var calloutTapRecognizer = new UITapGestureRecognizer(g => OnCalloutClicked(annotation));
-                var calloutLongRecognizer = new UILongPressGestureRecognizer(g =>
-                {
-                    if (g.State == UIGestureRecognizerState.Began)
-                    {
-                        OnCalloutAltClicked(annotation);
-                        // workaround (long press not registered until map movement)
-                        // https://developer.apple.com/forums/thread/126473
-                        _mapView.SetCenterCoordinate(_mapView.CenterCoordinate, false);
-                    }
-                });
-
-                e.View.AddGestureRecognizer(calloutTapRecognizer);
-                e.View.AddGestureRecognizer(calloutLongRecognizer);
-            }
-            else
-            {
-                var pinTapRecognizer = new UITapGestureRecognizer(g => OnPinClicked(annotation));
-                e.View.AddGestureRecognizer(pinTapRecognizer);
-            }
-
             if (!ReferenceEquals(pin, VirtualView.SelectedPin))
             {
                 VirtualView.SelectedPin = pin;
@@ -225,13 +214,6 @@ namespace BetterMaps.Maui.Handlers
 
         private void MkMapViewOnAnnotationViewDeselected(object sender, MKAnnotationViewEventArgs e)
         {
-            if (e.View.GestureRecognizers?.Length > 0)
-                foreach (var r in e.View.GestureRecognizers.ToList())
-                {
-                    e.View.RemoveGestureRecognizer(r);
-                    r.Dispose();
-                }
-
             if (GetPinForAnnotation(e.View.Annotation) is Pin pin &&
                 ReferenceEquals(VirtualView.SelectedPin, pin))
             {
@@ -261,43 +243,91 @@ namespace BetterMaps.Maui.Handlers
         #region Map
         private void OnMapClicked(UITapGestureRecognizer recognizer)
         {
-            if (VirtualView?.CanSendMapClicked() != true)
+            if (_mapView is null)
                 return;
 
-            if (!PinTapped(recognizer))
+            var hitView = AnnotationViewHitTest(recognizer);
+            if (hitView is not null)
+            {
+                if (hitView.Annotation is not null && hitView.Selected)
+                {
+                    if (hitView.CanShowCallout)
+                        OnCalloutClicked(hitView.Annotation);
+                    else
+                        OnPinClicked(hitView.Annotation);
+                }
+            }
+            else if (VirtualView?.CanSendMapClicked() == true)
             {
                 var tapPoint = recognizer.LocationInView(PlatformView);
-                var tapGPS = _mapView.ConvertPoint(tapPoint, PlatformView);
-                VirtualView.SendMapClicked(new Position(tapGPS.Latitude, tapGPS.Longitude));
+                var tapGps = _mapView.ConvertPoint(tapPoint, PlatformView);
+                VirtualView.SendMapClicked(new Position(tapGps.Latitude, tapGps.Longitude));
             }
         }
 
         private void OnMapLongClicked(UILongPressGestureRecognizer recognizer)
         {
+            if (_mapView is null)
+                return;
             if (recognizer.State != UIGestureRecognizerState.Began)
                 return;
-            if (VirtualView?.CanSendMapLongClicked() != true)
-                return;
 
-            if (!PinTapped(recognizer))
+            var hitView = AnnotationViewHitTest(recognizer);
+            if (hitView is not null)
+            {
+                if (hitView.Annotation is not null && hitView.CanShowCallout && hitView.Selected)
+                    OnCalloutAltClicked(hitView.Annotation);
+            }
+            else if (VirtualView?.CanSendMapLongClicked() == true)
             {
                 var tapPoint = recognizer.LocationInView(PlatformView);
-                var tapGPS = _mapView.ConvertPoint(tapPoint, PlatformView);
-                VirtualView.SendMapLongClicked(new Position(tapGPS.Latitude, tapGPS.Longitude));
+                var tapGps = _mapView.ConvertPoint(tapPoint, PlatformView);
+                VirtualView.SendMapLongClicked(new Position(tapGps.Latitude, tapGps.Longitude));
+            }
+
+            if (!UIDevice.CurrentDevice.CheckSystemVersion(26, 0))
+            {
+                // workaround (long press not registered until map movement)
+                // https://developer.apple.com/forums/thread/126473
+                _mapView.SetCenterCoordinate(_mapView.CenterCoordinate, false);
             }
         }
 
-        private bool PinTapped(UIGestureRecognizer recognizer)
+        private MKAnnotationView AnnotationViewHitTest(UIGestureRecognizer recognizer)
         {
-            var pinTapped = _mapView.Annotations
-                .Select(a => _mapView.ViewForAnnotation(a))
-                .Where(v => v is not null)
-                .Any(v => v.PointInside(recognizer.LocationInView(v), null));
-            return pinTapped;
+            // Ideally order by display order (ZIndex) but since we only trigger
+            // tapped events on the selected annotation we can get away by just looping
+
+            bool hitTest(MKAnnotationView annotationView)
+            {
+                if (annotationView?.Superview is null)
+                    return false;
+                var hitView = annotationView.HitTest(recognizer.LocationInView(annotationView), null);
+                return hitView is not null;
+            }
+
+            foreach (var annotation in _mapView.SelectedAnnotations.ToList())
+            {
+                var annotationView = _mapView.ViewForAnnotation(annotation);
+                if (hitTest(annotationView))
+                    return annotationView;
+            }
+
+            foreach (var annotation in _mapView.Annotations.ToList())
+            {
+                var annotationView = _mapView.ViewForAnnotation(annotation);
+                if (hitTest(annotationView))
+                    return annotationView;
+            }
+
+            return null;
         }
 
         private void UpdateRegion()
         {
+            if (VirtualView is null)
+                return;
+
             if (_shouldUpdateRegion)
             {
                 MoveToRegion(VirtualView.LastMoveToRegion, false);
@@ -562,20 +592,6 @@ namespace BetterMaps.Maui.Handlers
         {
             _mapView.Delegate?.Dispose();
             _mapView.Delegate = null;
-
-            if (_mapClickedGestureRecognizer is not null)
-            {
-                _mapView.RemoveGestureRecognizer(_mapClickedGestureRecognizer);
-                _mapClickedGestureRecognizer.Dispose();
-                _mapClickedGestureRecognizer = null;
-            }
-
-            if (_mapLongClickedGestureRecognizer is not null)
-            {
-                _mapView.RemoveGestureRecognizer(_mapLongClickedGestureRecognizer);
-                _mapLongClickedGestureRecognizer.Dispose();
-                _mapLongClickedGestureRecognizer = null;
-            }
 
             if (_mapView.Annotations?.Length > 0)
                 _mapView.RemoveAnnotations(_mapView.Annotations.ToArray());

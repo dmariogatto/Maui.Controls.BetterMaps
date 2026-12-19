@@ -10,11 +10,10 @@ namespace BetterMaps.Maui.iOS
 {
     public class MauiMapView : UIView
     {
-        private static readonly WeakEventManager WeakEventManager = new WeakEventManager();
-
         private static readonly Lazy<CLLocationManager> LazyLocationManager = new Lazy<CLLocationManager>(() => new CLLocationManager());
         public static CLLocationManager LocationManager => LazyLocationManager.Value;
 
+        private readonly WeakEventManager _weakEventManager = new WeakEventManager();
         private readonly WeakReference<IMapHandler> _handlerRef;
 
         private MKMapView _mapView;
@@ -34,19 +33,15 @@ namespace BetterMaps.Maui.iOS
 
         public event EventHandler<EventArgs> OnLayoutSubviews
         {
-            add => WeakEventManager.AddEventHandler(value);
-            remove => WeakEventManager.RemoveEventHandler(value);
+            add => _weakEventManager.AddEventHandler(value);
+            remove => _weakEventManager.RemoveEventHandler(value);
         }
 
         public event EventHandler<UITraitCollection> OnTraitCollectionDidChange
         {
-            add => WeakEventManager.AddEventHandler(value);
-            remove => WeakEventManager.RemoveEventHandler(value);
+            add => _weakEventManager.AddEventHandler(value);
+            remove => _weakEventManager.RemoveEventHandler(value);
         }
-
-        public bool IsDarkMode =>
-            OperatingSystem.IsIOSVersionAtLeast(13) &&
-            TraitCollection?.UserInterfaceStyle == UIUserInterfaceStyle.Dark;
 
         public MKMapView Map
         {
@@ -63,7 +58,7 @@ namespace BetterMaps.Maui.iOS
                 if (_mapView is not null && _userTrackingButton is null)
                 {
                     _userTrackingButton = MKUserTrackingButton.FromMapView(_mapView);
-                    _userTrackingButton.UpdateTheme(IsDarkMode);
+                    _userTrackingButton.UpdateTheme(TraitCollection.UserInterfaceStyle == UIUserInterfaceStyle.Dark);
                 }
 
                 return _userTrackingButton;
@@ -118,7 +113,7 @@ namespace BetterMaps.Maui.iOS
         {
             base.LayoutSubviews();
 
-            WeakEventManager.HandleEvent(this, new EventArgs(), nameof(OnLayoutSubviews));
+            _weakEventManager.HandleEvent(this, EventArgs.Empty, nameof(OnLayoutSubviews));
         }
 
         public override void TraitCollectionDidChange(UITraitCollection previousTraitCollection)
@@ -127,14 +122,12 @@ namespace BetterMaps.Maui.iOS
             base.TraitCollectionDidChange(previousTraitCollection);
 #pragma warning restore CA1422 // Validate platform compatibility
 
-            if (OperatingSystem.IsIOSVersionAtLeast(13) &&
-                _userTrackingButton is not null &&
-                TraitCollection?.UserInterfaceStyle != previousTraitCollection?.UserInterfaceStyle)
+            if (TraitCollection?.UserInterfaceStyle != previousTraitCollection?.UserInterfaceStyle)
             {
-                _userTrackingButton.UpdateTheme(IsDarkMode);
+                _userTrackingButton?.UpdateTheme(TraitCollection.UserInterfaceStyle == UIUserInterfaceStyle.Dark);
             }
 
-            WeakEventManager.HandleEvent(this, previousTraitCollection, nameof(OnTraitCollectionDidChange));
+            _weakEventManager.HandleEvent(this, previousTraitCollection, nameof(OnTraitCollectionDidChange));
         }
 
         protected override void Dispose(bool disposing)
